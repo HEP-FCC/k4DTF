@@ -2,6 +2,9 @@ add_library(k4DTF SHARED
   src/DTFParticle.cpp
   src/DecayDescriptor.cpp
   src/DecayTreeFitter.cpp
+  src/ParticleTable.cpp
+  src/TreeInput.cpp
+  src/CalorimeterResolution.cpp
   src/FitResult.cpp
   src/core/FitParams.cpp
   src/core/KalmanCalculator.cpp
@@ -14,6 +17,7 @@ add_library(k4DTF SHARED
   src/core/MergedPi0Node.cpp
   src/core/InteractionPointNode.cpp
   src/core/DecayChain.cpp
+  src/core/Helix.cpp
 )
 
 add_library(k4DTF::k4DTF ALIAS k4DTF)

@@ -18,7 +18,7 @@
 #include "core/ResonanceNode.h"
 #include "core/TrackNode.h"
 
-namespace k4dtf {
+namespace k4DTF {
 
 ParticleNode::ParticleNode(const std::string& name, int pdg, const ParticleNode* mother)
     : m_name(name), m_pdgCode(pdg), m_mother(mother) {}
@@ -33,8 +33,12 @@ std::unique_ptr<ParticleNode> ParticleNode::create(const DecayNodeInput& input,
     return std::make_unique<InternalParticleNode>(input, nullptr);
   }
 
+  // Composites with a lifetime get their own decay vertex and a flight length
+  // from the mother's vertex (or from the interaction point, for the head);
+  // resonances share the vertex of their mother.
   if (isComposite) {
-    return std::make_unique<ResonanceNode>(input, mother);
+    if (input.isResonance) return std::make_unique<ResonanceNode>(input, mother);
+    return std::make_unique<InternalParticleNode>(input, mother);
   }
 
   return std::visit(
@@ -75,8 +79,15 @@ ErrCode ParticleNode::initCov(FitParams* fitparams) const {
     status |= dau->initCov(fitparams);
   }
 
+  // flight length: wide prior, like LHCb [mm]
+  int lenindex = lenIndex();
+  if (lenindex >= 0) {
+    const double sigl = 1000.0;
+    fitparams->cov()(lenindex, lenindex) = sigl * sigl;
+  }
+
   int posindex = posIndex();
-  if (posindex >= 0) {
+  if (posindex >= 0 && hasPosition()) {
     const double sigx = 10.0;
     const double sigy = 10.0;
     const double sigz = 50.0;
@@ -218,4 +229,4 @@ int ParticleNode::nFinalChargedCandidates() const {
   return rc;
 }
 
-} // namespace k4dtf
+} // namespace k4DTF

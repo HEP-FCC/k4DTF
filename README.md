@@ -1,442 +1,376 @@
-# k4DTF — Key4hep Decay Tree Fitter
+# k4DTF — Decay Tree Fitter for Key4hep
 
-A kinematic decay-tree fitter for the [Key4hep](https://key4hep.github.io/key4hep-doc/) software stack.
-The algorithm is exposed as a standalone C++ library, a [Gaudi](https://gaudi.web.cern.ch/) algorithm
-via [k4FWCore](https://github.com/key4hep/k4FWCore), and a set of
-[RDataFrame](https://root.cern/doc/master/classROOT_1_1RDataFrame.html)-compatible free functions
-for use inside [FCCAnalyses](https://github.com/HEP-FCC/FCCAnalyses).
+k4DTF fits a complete decay chain, such as B- → (D0 → K- π+) K-, in one go:
+every vertex position, flight length and momentum in the tree, together with
+all their correlations. Its inputs and outputs use EDM4hep. It is a port of
+the BaBar/LHCb DecayTreeFitter (W. D. Hulsbergen, NIM A 552 (2005) 566) to the
+FCC software. It comes as:
+
+- **a C++ library** (`k4DTF`), independent of any framework;
+- **FCCAnalyses / RDataFrame functions** (`k4DTFFCCAnalyses`): candidate
+  building from a decay descriptor, MC-truth matching, and the fit with the
+  tracks, photon clusters and primary vertex of each candidate;
+- **a Gaudi algorithm** (`k4DTFGaudi`, k4FWCore `MultiTransformer`);
+- **validation tools**: test samples for FCC-ee (Delphes IDEA), a
+  stand-alone fit and pull program, and a pull-check script.
 
 ---
 
-## Table of contents
+## Contents
 
-- [Overview](#overview)
-- [Repository structure](#repository-structure)
-- [Dependencies](#dependencies)
-- [Development](#development)
-  - [1. Source the Key4hep nightlies](#1-source-the-key4hep-nightlies)
-  - [2. Build and install](#2-build-and-install)
-  - [3. Activate the local build](#3-activate-the-local-build-with-k4_local_repo)
-  - [4. Run the tests](#4-run-the-tests)
+- [Idea](#idea)
+- [What it can do](#what-it-can-do)
+- [How it has been validated](#how-it-has-been-validated)
+- [Getting started](#getting-started)
 - [Usage](#usage)
-  - [Core C++ library](#core-c-library)
-  - [Gaudi / k4FWCore](#gaudi--k4fwcore)
   - [FCCAnalyses / RDataFrame](#fccanalyses--rdataframe)
-- [Implementing the algorithm](#implementing-the-algorithm)
+  - [C++ library](#c-library)
+  - [Gaudi / k4FWCore](#gaudi--k4fwcore)
+  - [Tools](#tools)
+- [Conventions](#conventions)
+- [Algorithm](#algorithm)
+- [Repository structure](#repository-structure)
+- [Limitations and open points](#limitations-and-open-points)
 - [References](#references)
-- [Contributing](#contributing)
-- [Acknowledgements](#acknowledgements)
 
 ---
 
-## Overview
+## Idea
 
-The decay-tree fitter (DTF) performs a least-squares kinematic fit of a full
-decay chain.  Starting from the measured four-momenta and their covariance
-matrices of the final-state particles, it enforces a set of constraints
-(four-momentum conservation at each decay node, optional mass constraints,
-optional vertex constraints) using Lagrange multipliers, following the
-approach Hulsbergen 2024 (arXiv https://arxiv.org/abs/physics/0503191, NIMA Nucl.Instrum.Meth. A552 (2005) 566-575.)
+A vertex-by-vertex approach fits the D0 vertex from its tracks, builds a D0,
+then fits the B vertex from the D0 and the bachelor. Each step uses only part
+of the information. The decay-tree fit instead treats the whole chain as one
+least-squares problem:
 
-The fit output includes:
+- **parameters**: the decay vertex and flight length of every composite that
+  lives long enough to fly (B, D0, KS, ...), and the momenta of all particles;
+- **measurements**: the track helices, the photon clusters, and optionally the
+  primary vertex;
+- **constraints**: momentum conservation at each decay; each daughter comes
+  from its mother's decay vertex; each mother flies along its momentum from
+  where it was produced; optional mass constraints on any node.
 
-- Fitted four-momenta, vertex positions and updated covariances for all particles in the decay
-  tree.
-- A chi-square value and number of degrees of freedom.
+The fit returns the χ² of the whole tree and, for every node, the fitted
+4-momentum, mass, decay vertex, flight length and proper decay length c·τ,
+with errors and correlations.
 
----
+This matters most where a vertex has few or no tracks of its own. In
+B0 → D0 π0, for example, no charged track comes from the B0 vertex. The fit
+finds it where the D0 flight line meets the line from the primary vertex along
+the B0 momentum, and still measures the B0 decay time to about 45 fs (toy,
+3 µm track impact-parameter resolution).
 
-## Repository structure
+## What it can do
 
-```
-k4DTF/
-├── CMakeLists.txt                        # Top-level build
-├── cmake/
-│   └── k4DTFConfig.cmake.in             # Makes k4DTF find_package()-able
-│
-├── k4DTF/                               # Core library
-│   ├── include/k4DTF/
-│   │   ├── DTFParticle.h                # Internal particle (p4 + covariance + EDM4hep conversions)
-│   │   ├── DecayDescriptor.h            # Decay topology parser
-│   │   ├── FitResult.h                  # Fit output structure
-│   │   └── DecayTreeFitter.h            # Main fitter class
-│   └── src/
-│       ├── DTFParticle.cpp              # fromEDM4hep / toEDM4hep implementations
-│       ├── DecayDescriptor.cpp
-│       └── DecayTreeFitter.cpp          # ← implement the fit here
-│
-├── k4DTFGaudi/                          # Gaudi plugin (requires k4FWCore)
-│   ├── include/k4DTFGaudi/
-│   │   └── DTFAlgorithm.h               # k4FWCore::MultiTransformer wrapper
-│   └── src/
-│       └── DTFAlgorithm.cpp
-│
-├── k4DTFFCCAnalyses/                    # FCCAnalyses / RDataFrame wrapper
-│   ├── include/k4DTFFCCAnalyses/
-│   │   ├── DTFFunctions.h               # RVec-returning free functions
-│   │   └── LinkDef.h                    # ROOT dictionary directives
-│   └── src/
-│       └── DTFFunctions.cpp
-│
-├── examples/
-│   └── analysis_B0_to_Kpi.py           # FCCAnalyses analysis example
-│
-└── test/
-    ├── CMakeLists.txt                   # Catch2 + CTest
-    ├── test_core.cpp                    # C++ unit tests
-    └── test_fccanalyses_pipeline.py     # RDataFrame pipeline test
-```
+- Nested decay chains of any depth from a decay descriptor in LHCb notation,
+  e.g. `B0 -> (D*(2010)- -> (D~0 -> K+ pi-) pi-) pi+`. LHCb, EvtGen and ROOT
+  particle names are understood; charge conjugates are built automatically.
+- **Charged tracks** as helix measurements (`edm4hep::TrackState`), with the
+  mass hypothesis of the descriptor.
+- **Photons** as calorimeter clusters (position, energy and their errors). The
+  photon flies from its mother's vertex to the cluster.
+- **Resolved π0 → γγ** (and other resonances): resonances such as D*, J/ψ or
+  π0 decay where they are made; they get no vertex of their own.
+- **Mass constraints** on any node; the **primary-vertex constraint**
+  (the head is produced at the primary vertex).
+- **Long-lived particles** (KS decaying tens of cm away): vertices are seeded
+  from the intersection of the daughters' helices.
+- For FCCAnalyses: candidate building with mass windows, MC-truth matching of
+  every node, the primary vertex refitted for each candidate without its own
+  tracks, and an option to keep only truth-matched candidates for fast
+  resolution studies.
 
----
+## How it has been validated
 
-## Dependencies
+- **Toy Monte Carlo** (`test/test_toy.cpp`): exact decays, track helices
+  smeared with their covariance, photons as Delphes makes them. Pulls of all
+  fitted momenta, vertices and c·τ are unit Gaussians and ⟨χ²⟩ = ndf, for
+  B- → D0 K-, B0 → D*- π+, B0 → K*0 γ, B0 → J/ψ KS (KS up to 60 cm) and
+  B- → D0(→ K- π+ π0) π-.
+- **Independent cross-check** (`test/test_crosscheck.cpp`): a separately
+  written global χ² fit (its own helix model, photons compared at the
+  calorimeter, mass constraints as Lagrange multipliers) reaches the same χ²,
+  values and errors as k4DTF (errors agree to 0.05%), and k4DTF's errors equal
+  the Cramér–Rao bound, the best precision any unbiased fit can reach. This
+  is checked for B- → D0 K- and B0 → D0 π0.
+- **Delphes IDEA samples** (`examples/dtf_test_samples`): with full FCC-ee
+  events, the input-track pulls are standard normal. The pulls of the fitted
+  quantities are too when the primary vertex is fitted from MC-truth prompt
+  tracks only and decays that radiated photons are left out. Without these
+  selections the tails come from the reconstructed primary vertex (tracks from
+  heavy-flavour decays pull it) and from the truth reference (radiated
+  photons), not from the fitter; the samples README shows how to see each.
 
-| Package | Required by | Notes |
-|---|---|---|
-| ROOT (MathCore, Matrix, Physics, ROOTVecOps) | Core, FCCAnalyses wrapper | >= 6.28 |
-| EDM4HEP | Core, Gaudi wrapper, FCCAnalyses wrapper | |
-| podio | Gaudi wrapper, FCCAnalyses wrapper | |
-| Gaudi | Gaudi wrapper | Required |
-| k4FWCore | Gaudi wrapper | Required |
-| Catch2 >= 3 | Tests | Optional |
+## Getting started
 
-All dependencies are provided by the Key4hep software stack — no manual
-installation is required.
-
----
-
-## Development
-
-### 1. Source the Key4hep nightlies
-
-The nightlies ship a complete, self-consistent set of all dependencies.
-Source the stack **before** every build session:
+All dependencies come with the Key4hep stack: ROOT ≥ 6.28, EDM4hep, podio,
+Gaudi, k4FWCore, Eigen, and Catch2 for the tests. FCCAnalyses is needed only
+to run the RDataFrame examples.
 
 ```bash
-# Latest nightly (rolling)
-source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh
+# 1. Key4hep: a release, or the nightlies (needed for photon cluster positions
+#    and errors from Delphes; see the samples README)
+source /cvmfs/sw.hsf.org/key4hep/setup.sh
+# source /cvmfs/sw-nightlies.hsf.org/key4hep/setup.sh
 
-# Or pin to a specific date for reproducibility
-source /cvmfs/sw-nightlies.hsf.org/key4hep/releases/2026-02-26/x86_64-almalinux9-gcc14.2.0-opt/key4hep-stack/*/setup.sh
-```
-
-> **Note:** CVMFS must be mounted (`/cvmfs/sw-nightlies.hsf.org`).
-> On a machine without CVMFS, use a Key4hep container or Spack instead.
-
-### 2. Build and install
-
-```bash
+# 2. build and install
 git clone https://github.com/HEP-FCC/k4DTF.git
 cd k4DTF
 cmake -B build -DCMAKE_INSTALL_PREFIX=$PWD/install
 cmake --build build -j$(nproc)
 cmake --install build
-```
 
-To disable the test suite:
-
-```bash
-cmake -B build -DCMAKE_INSTALL_PREFIX=$PWD/install -DBUILD_TESTING=OFF
-```
-
-All three sub-packages (`k4DTF`, `k4DTFGaudi`, `k4DTFFCCAnalyses`) are always
-built. Gaudi and k4FWCore are required dependencies.
-
-### 3. Activate the local build with `k4_local_repo`
-
-After installing, run `k4_local_repo` from the repository root to prepend
-the local `install/` tree to all relevant environment variables
-(`PATH`, `LD_LIBRARY_PATH`, `CMAKE_PREFIX_PATH`, `ROOT_INCLUDE_PATH`, …):
-
-```bash
-# From the repository root (expects install/ to exist there)
+# 3. put the installation in the environment (PATH, LD_LIBRARY_PATH,
+#    ROOT_INCLUDE_PATH, ...); run from the repository root
 k4_local_repo
-```
 
-The shell function is provided by the Key4hep setup script sourced in step 1.
-It reads the `install/` directory relative to the current working directory,
-so always call it from the repository root.
-
-To verify the library is visible:
-
-```bash
-root -l -e 'gSystem->Load("libk4DTFFCCAnalyses"); std::cout << "OK\n";'
-```
-
-### 4. Run the tests
-
-Run the full test suite from the build directory:
-
-```bash
+# 4. tests
 ctest --test-dir build --output-on-failure
 ```
 
-Run only the C++ unit tests (requires Catch2):
+After changing the code, rebuild **and** install (`cmake --build build &&
+cmake --install build`): FCCAnalyses and the tools use the installed library
+and headers. If ROOT complains that a k4DTF type or function does not exist,
+it is usually loading an older installation.
 
-```bash
-ctest --test-dir build -R test_k4DTF --output-on-failure
-```
+`-DBUILD_TESTING=OFF` skips the tests. The test suite contains:
 
-Run only the FCCAnalyses RDataFrame pipeline test:
+| Test | Checks |
+|---|---|
+| `test_k4DTF` (Catch2) | descriptor parser, particle table, EDM4hep conversions, helix conventions, toy-MC pulls, candidate building and truth matching on synthetic events, the cross-check against the global fit |
+| `test_pulls` | the statistics of `k4dtf_pulls.py` |
 
-```bash
-ctest --test-dir build -R test_fccanalyses_pipeline --output-on-failure
-```
-
-The pipeline test exercises the full `DTF_chi2` / `DTF_prob` / `DTF_mass` /
-`DTF_fittedParticles` chain with synthetic in-memory data — no input file
-required. It can also be run directly with Python:
-
-```bash
-LD_LIBRARY_PATH=$PWD/build/k4DTFFCCAnalyses:$PWD/build/k4DTF:$LD_LIBRARY_PATH \
-    python test/test_fccanalyses_pipeline.py
-```
-
-To run with verbose CTest output and parallel jobs:
-
-```bash
-ctest --test-dir build --output-on-failure -j$(nproc) -V
-```
-
----
+`./build/test/test_k4DTF "[crosscheck]"` prints the cross-check summary;
+`K4DTF_CROSSCHECK_EVENTS=5000` runs more events.
 
 ## Usage
 
-### Core C++ library
-
-```cpp
-#include "k4DTF/DecayDescriptor.h"
-#include "k4DTF/DecayTreeFitter.h"
-#include "k4DTF/DTFParticle.h"
-
-// Build the decay descriptor
-auto desc = k4DTF::DecayDescriptor::fromString("B0 -> K+ pi-");
-
-// Configure the fitter
-k4DTF::DecayTreeFitter dtf(std::move(desc));
-dtf.addMassConstraint(511, 5.27963)   // B0 mass in GeV
-   .setMaxIterations(100)
-   .setConvergenceCriterion(1e-6);
-
-// Provide measured final-state particles (order must match the descriptor)
-std::vector<k4DTF::DTFParticle> daughters = { kaon, pion };
-
-k4DTF::FitResult result = dtf.fit(daughters);
-
-if (result.converged()) {
-    std::cout << "chi2 / ndf = " << result.chi2 << " / " << result.ndf << "\n";
-    std::cout << "fit prob   = " << result.prob() << "\n";
-}
-```
-
-`DTFParticle` holds a `ROOT::Math::PxPyPzEVector` and a 10-element
-upper-triangle covariance over `(px, py, pz, E)`, matching the layout of
-`edm4hep::ReconstructedParticle::covMatrix`.
-
-### Gaudi / k4FWCore
-
-`DTFAlgorithm` is a `k4FWCore::MultiTransformer` that reads an
-`edm4hep::ReconstructedParticleCollection` of final-state daughters and writes
-back a fitted `ReconstructedParticleCollection` and a `VertexCollection`.
-
-Python steering (Gaudi option file):
-
-```python
-from Configurables import DTFAlgorithm
-
-dtf = DTFAlgorithm("B0DTF",
-    InputParticles   = ["B0Daughters"],
-    OutputParticles  = ["B0FittedDaughters"],
-    OutputVertices   = ["B0FittedVertices"],
-    DecayDescriptor  = "B0 -> K+ pi-",
-    MassConstraints  = {"511": 5.27963},   # PDG code (str) -> mass [GeV]
-    VertexConstraint = False,
-    MaxIterations    = 100,
-    ConvergenceEps   = 1e-6,
-)
-
-ApplicationMgr().TopAlg += [dtf]
-```
-
-The input collection must contain the final-state particles in the same order
-as the leaves of the decay descriptor.
-
 ### FCCAnalyses / RDataFrame
 
-Load the library in your analysis script and use the free functions as
-`RDataFrame::Define` expressions:
+The complete, maintained example is the stage-1 script of the test samples,
+[`examples/dtf_test_samples/analysis/stage1_dtf_inputs.py`](examples/dtf_test_samples/analysis/stage1_dtf_inputs.py):
+it does everything below for several decay modes and writes the fit results
+and the MC truth to an ntuple. The building blocks, for Delphes EDM4hep files:
 
 ```python
 import ROOT
 ROOT.gSystem.Load("libk4DTFFCCAnalyses")
+ROOT.gInterpreter.Declare('''
+#include "k4DTFFCCAnalyses/DTFFunctions.h"
+namespace myana {
+// candidates within mass windows [GeV]; charge conjugate included
+const k4DTF::CandidateBuilder builder("B- -> (D0 -> K- pi+) K-",
+                                      {{521, {4.9, 5.7}}, {421, {1.80, 1.93}}});
+const k4DTF::TruthMatcher matcher(builder);
+// D0 mass constraint, primary-vertex constraint
+const k4DTF::DTFRunner fit(builder, {421}, true);
+}
+''')
 
-# Make k4DTF functions and edm4hep types visible to the ROOT JIT compiler
-ROOT.gInterpreter.Declare('#include "k4DTFFCCAnalyses/DTFFunctions.h"')
-ROOT.gInterpreter.Declare('#include "edm4hep/ReconstructedParticleData.h"')
-
-df = (
-    ROOT.RDataFrame("events", "input.root")
-    .Define("B0_DTF_chi2",
-            "k4DTF::DTF_chi2(B0_daughters, \"B0 -> K+ pi-\", 511, 5.27963f)")
-    .Define("B0_DTF_prob",
-            "k4DTF::DTF_prob(B0_daughters, \"B0 -> K+ pi-\", 511, 5.27963f)")
-    .Define("B0_DTF_mass",
-            "k4DTF::DTF_mass(B0_daughters, \"B0 -> K+ pi-\", 511, 5.27963f)")
+df = (df
+  # EDM4hep relations
+  .Alias("rpTracks",    "_ReconstructedParticles_tracks.index")
+  .Alias("trackStates", "_EFlowTrack_trackStates")
+  .Alias("linkFrom",    "_RecoMCLink_from.index")
+  .Alias("linkTo",      "_RecoMCLink_to.index")
+  .Alias("mcParents",   "_Particle_parents.index")
+  .Alias("mcDaughters", "_Particle_daughters.index")
+  .Define("Bz",       "2.0f")
+  # per reconstructed particle: MC link, PID (here: MC truth), track state
+  .Define("RP_mcIdx", "k4DTF::recoToMC(ReconstructedParticles, linkFrom, linkTo)")
+  .Define("RP_pid",   "k4DTF::truthPDG(RP_mcIdx, Particle)")
+  .Define("RP_ts",    "k4DTF::trackStatePerReco(ReconstructedParticles, rpTracks, EFlowTrack, trackStates)")
+  # candidates and their MC truth
+  .Define("cands",    "myana::builder(ReconstructedParticles, RP_pid)")
+  .Filter("k4DTF::nCandidates(cands) > 0")
+  .Define("truth",    "myana::matcher(cands, RP_mcIdx, Particle, mcParents, mcDaughters)")
+  .Define("isSignal", "truth.isSignal")
+  # primary vertex (one per event here; the stage-1 script refits it per candidate)
+  .Define("PV_tracks", "FCCAnalyses::VertexFitterSimple::get_PrimaryTracks(trackStates, true, 4.5, 0.02, 300., 0., 0., 0.)")
+  .Define("PV",        "FCCAnalyses::VertexingUtils::get_VertexData("
+                       "FCCAnalyses::VertexFitterSimple::VertexFitter_Tk(1, PV_tracks, true, 4.5, 0.02, 300., 0., 0., 0.))")
+  # the fit, and per-candidate columns; nodes are numbered in descriptor
+  # pre-order: 0 B-, 1 D0, 2 K-, 3 pi+, 4 K-
+  .Define("fits",     "myana::fit(cands, ReconstructedParticles, RP_ts, Bz, PV)")
+  .Define("chi2",     "k4DTF::fitChi2(fits)")
+  .Define("prob",     "k4DTF::fitProb(fits)")
+  .Define("B_M",      "k4DTF::fitNodeMass(fits, 0)")
+  .Define("B_ctau",   "k4DTF::fitNodeCtau(fits, 0)")
+  .Define("D0_ctau",  "k4DTF::fitNodeCtau(fits, 1)")
 )
 ```
 
-Or with a lambda to avoid repeating the descriptor string:
+Things to know:
+
+- `RP_pid` decides which reconstructed particle can be which leaf. Here it is
+  MC truth (perfect PID); for a realistic analysis replace it with your own
+  PID.
+- Photons need their clusters: `k4DTF::photonClusterPerReco(...)` and the
+  `DTFRunner` overloads that take them (see the stage-1 script).
+- The primary vertex should not contain the candidate's own tracks; the
+  stage-1 script refits it for each candidate (`pvTracksWithoutCandidate`).
+- Fit columns are `-999` for fits that did not converge.
+- Per node: `fitNodeMass`, `fitNodeMassErr`, `fitNodeP`, `fitNodeMomentum`,
+  `fitNodeDecayVertex`, `fitNodeDecayVertexErr`, `fitNodeCtau`,
+  `fitNodeCtauErr`, `fitNodeDecayLength`, `fitNodeDecayLengthErr`; per
+  candidate: `fitStatus`, `fitChi2`, `fitNdf`, `fitNIter`, `fitProb`.
+
+### C++ library
+
+```cpp
+#include "k4DTF/DecayDescriptor.h"
+#include "k4DTF/DecayTreeFitter.h"
+#include "k4DTF/TreeInput.h"
+
+const auto desc = k4DTF::DecayDescriptor::fromString("B- -> (D0 -> K- pi+) K-");
+
+// one DTFParticle per leaf, in depth-first order (K-, pi+, K-):
+//   charged: k4DTF::DTFParticle::fromEDM4hep(recoParticle, trackState, Bz, mass)
+//   photon:  k4DTF::DTFParticle::fromEDM4hep(recoParticle, clusterData)
+std::vector<k4DTF::DTFParticle> leaves = {kaon, pion, bachelor};
+
+const auto input = k4DTF::makeDecayNodeInput(desc, leaves, /*mass constraints*/ {421});
+const auto pv = k4DTF::makeInteractionPoint(k4DTF::DTFVertex::fromEDM4hep(primaryVertex));
+
+const k4DTF::DecayTreeFitter dtf;  // Configuration: maxIter, convergence, ...
+const k4DTF::FitResult r = dtf.fit(input, pv);
+
+if (r.converged()) {
+  // r.chi2, r.ndf, r.prob(); r.nodes in descriptor pre-order: B-, D0, K-, pi+, K-
+  const auto& B = r.nodes[0];
+  std::cout << "B ctau = " << B.ctau << " +- " << B.ctauErr << " mm\n";
+}
+```
+
+The fitter itself only needs a `k4DTF::DecayNodeInput` (a tree of nodes with
+measurements on the leaves, `k4DTF/core/DecayNodeInput.h`); the descriptor
+and `DTFParticle` are a convenient way to build one from EDM4hep.
+
+### Gaudi / k4FWCore
+
+`DTFAlgorithm` reads a `ReconstructedParticleCollection` with the final-state
+particles of one candidate, in the depth-first leaf order of the descriptor
+(charged particles with their track, photons with their cluster), and writes
+every fitted node (head first, with daughter relations) and one `Vertex` per
+decay vertex.
 
 ```python
-df = df.Define("B0_DTF_chi2",
-    """[](const ROOT::VecOps::RVec<edm4hep::ReconstructedParticleData>& v){
-        return k4DTF::DTF_chi2(v, "B0 -> K+ pi-", 511, 5.27963f);
-    }""",
-    ["B0_daughters"])
+from Configurables import DTFAlgorithm
+
+dtf = DTFAlgorithm("BDTF",
+    InputParticles  = ["BDaughters"],
+    OutputParticles = ["BFitted"],
+    OutputVertices  = ["BFittedVertices"],
+    DecayDescriptor = "B- -> (D0 -> K- pi+) K-",
+    MassConstraints = {"421": 0.0},   # PDG code (str) -> mass [GeV]; <= 0: nominal
+    Bz              = 2.0,
+)
 ```
 
-Available functions (all in namespace `k4DTF`):
+The algorithm has no primary-vertex input yet, and it has not been tested
+with a full Gaudi job.
 
-| Function | Return type | Description |
+### Tools
+
+- **`k4dtf-validate`** re-runs the fit on a stage-1 ntuple and writes one row
+  per candidate with fitted and true values and pulls. Use it after every
+  change to the fitter; no FCCAnalyses needed.
+- **`k4dtf_pulls.py`** summarises the pulls in that output: a Gaussian fit to
+  the core, tail fractions beyond 3 and 5 against expectation, the χ²
+  probability, side by side for several files and selections, with optional
+  plots.
+
+Both are described in the
+[samples README](examples/dtf_test_samples/README.md).
+
+## Conventions
+
+- **Units**: mm, GeV, T; c·τ in mm.
+- **Nodes** are numbered in pre-order of the descriptor (head first, then each
+  daughter followed by its own daughters), in the fit results and in the
+  per-node functions.
+- **Tracks** follow `edm4hep::TrackState` as written by k4SimDelphes:
+  (D0, φ, ω, Z0, tanλ) at reference point (0,0,0), sign(ω) = sign(q·Bz). See
+  `k4DTF/core/Helix.h`.
+- **Masses** of leaves and constraints come from `k4DTF::ParticleTable`
+  (EvtGen `evt.pdl` values).
+- **Photon errors**: clusters without errors get them from
+  `k4DTF::CalorimeterResolution` (Delphes IDEA defaults).
+
+## Algorithm
+
+All parameters of the tree are fitted at once. The constraints are applied one
+after another as Kalman-filter steps, and the whole pass is iterated until the
+χ² is stable (Hulsbergen 2005).
+
+| Node | Parameters | Constraints |
 |---|---|---|
-| `DTF_chi2` | `RVec<float>` | chi-square of the fit |
-| `DTF_prob` | `RVec<float>` | chi-square probability (`TMath::Prob`) |
-| `DTF_mass` | `RVec<float>` | fitted invariant mass of the mother |
-| `DTF_fittedParticles` | `RVec<ReconstructedParticleData>` | all fitted particles |
-| `DTF_chi2_single` | `float` | convenience wrapper for a single candidate |
+| Primary vertex (optional) | position | measured position |
+| Composite with lifetime | decay vertex, flight length, (px, py, pz, E) | 4-momentum conservation; flight along p from the production vertex; optional mass |
+| Resonance | (px, py, pz, E) | 4-momentum conservation; optional mass |
+| Track | (px, py, pz) | helix at the mother's vertex = measured helix (5) |
+| Photon | (px, py, pz) | points from the mother's vertex to the cluster (2); \|p\| = cluster energy (1) |
 
-All functions return `-1` (or an empty vector) when the fit does not converge.
+- Each iteration linearises all constraints at the result of the previous one
+  and starts from that result with a weak prior: its covariance diagonal
+  scaled by `Configuration::priorScale` (1e4). The covariance update uses the
+  Joseph form.
+- Vertices with two or more tracks start at the crossing of two helices;
+  track momenta start at the point of the helix nearest that vertex.
+- If the χ² oscillates (which can happen with a π0 mass constraint, which is
+  strongly non-linear on the scale of the photon errors), the step is halved.
 
----
-
-## Implementing the algorithm
-
-The repository is a skeleton.  All interfaces, build system, tests, and
-framework wrappers are in place; the actual math in
-`k4DTF/src/DecayTreeFitter.cpp` is left as stubs.  The four functions to fill
-in, in order, are:
-
-### 1. `initialiseState()`
-
-Build the state vector `state.x` (and its copy `state.x0`) from the measured
-four-momenta of the input `DTFParticle` array, and fill `state.C` (and
-`state.C0`) from the corresponding covariance matrices.
-
-Each particle contributes four parameters `(px, py, pz, E)`, so for `n`
-daughters the state vector has `4n` elements.  The 10-element upper-triangle
-covariance of each particle maps to a `4×4` block on the diagonal of the full
-covariance matrix (the cross-particle covariances are zero at input).
-
-The EDM4hep upper-triangle index convention for `(px, py, pz, E)` is:
+## Repository structure
 
 ```
-cov[0]  = σ²(px,px)
-cov[1]  = σ(px,py)   cov[2]  = σ²(py,py)
-cov[3]  = σ(px,pz)   cov[4]  = σ(py,pz)   cov[5]  = σ²(pz,pz)
-cov[6]  = σ(px,E)    cov[7]  = σ(py,E)    cov[8]  = σ(pz,E)    cov[9]  = σ²(E,E)
+k4DTF/
+├── k4DTF/                         core library
+│   ├── include/k4DTF/
+│   │   ├── DecayTreeFitter.h      the fitter and its configuration
+│   │   ├── FitResult.h            chi2, status, per-node results
+│   │   ├── DecayDescriptor.h      descriptor parser
+│   │   ├── ParticleTable.h        names, PDG codes, masses, resonances
+│   │   ├── DTFParticle.h          particle with track/cluster; EDM4hep conversions
+│   │   ├── TreeInput.h            descriptor + particles -> fitter input
+│   │   ├── CalorimeterResolution.h  photon errors when the file has none
+│   │   └── core/                  fitter input, measurements, helix conventions
+│   └── src/core/                  nodes, Kalman filter, parameters
+├── k4DTFFCCAnalyses/              RDataFrame functions
+│   ├── DTFInput.h                 candidates, truth matching, PV and photon helpers
+│   └── DTFFunctions.h             DTFRunner, fit* extractors
+├── k4DTFGaudi/                    DTFAlgorithm
+├── tools/                         k4dtf-validate, k4dtf_pulls.py
+├── examples/
+│   ├── dtf_test_samples/          generation, stage-1 script, validation guide
+└── test/                          Catch2 tests, toy MC, global-fit cross-check
 ```
 
-### 2. `buildConstraints()`
+## Limitations and open points
 
-Populate the constraint vector `state.h` and the Jacobian `state.H`
-(`∂h/∂x`) for the current value of `state.x`.
-
-**Four-momentum conservation** at a decay node with daughters `i` and `j`
-gives four constraints:
-
-```
-h_μ = Σ_daughters p_μ^daughter - p_μ^mother = 0
-```
-
-Because the mother four-momentum is the sum of the daughters, this reduces to
-a linear constraint — `H` has `+1` entries at the daughter columns and `-1`
-(or `0`) at the mother column if the mother is also a free parameter.
-
-**Mass constraint** on a node (PDG code `pdg`, target mass `m`) adds one
-constraint:
-
-```
-h = (Σ p_μ)^2 - m^2 = E² - |p|² - m² = 0
-```
-
-The Jacobian row for this constraint is `∂h/∂p_μ = 2(Σ p_μ)` evaluated at
-the current `state.x`.
-
-Vertex constraints (production vertex position) are optional and require
-track helix parameters; see the `setVertexConstraint()` method.
-
-### 3. `iterate()`
-
-Apply one Newton step of the Lagrange-multiplier update (Moser & Roussarie
-eq. 14):
-
-```
-W      = H C H^T          (constraint covariance, size n_c × n_c)
-lambda = W^{-1} (h + H (x - x0))
-x_new  = x0 - C H^T lambda
-chi2   = lambda^T W lambda
-```
-
-`W` is inverted with `TMatrixD::Invert()`.  After each step, call
-`buildConstraints()` again with the updated `state.x` and check
-`|Δchi2| < m_convergenceEps` for convergence.
-
-### 4. `extractResult()`
-
-Unpack `state.x` back into `FitResult::fittedParticles`: create one
-`DTFParticle` per input daughter, copy the fitted `(px, py, pz, E)` from the
-state vector, and copy the updated covariance from the diagonal block of
-`state.C`.
-
-Set `result.chi2`, `result.ndf` (number of constraints minus number of free
-parameters), `result.nIter`, and `result.status = FitResult::Status::Success`.
-
-### Where to look
-
-| File | What to change |
-|---|---|
-| `k4DTF/src/DecayTreeFitter.cpp` | The four stub functions above |
-| `k4DTF/include/k4DTF/FitResult.h` | `prob()` stub — replace `return 0.0` with `TMath::Prob(chi2, ndf)` |
-| `test/test_core.cpp` | Tighten the fitter tests once results are non-trivial |
-| `test/test_fccanalyses_pipeline.py` | Replace the loose `is not None` assertions with numerical checks |
-
----
+- **Merged π0** (both photons in one calorimeter cluster) cannot be fitted from
+  FCCAnalyses inputs yet: the core has a merged-π0 node, but nothing builds
+  its input.
+- **Photon pointing** (the flight direction measured by the calorimeter) is
+  not used. For photons from vertices located to better than a mm, as in B
+  decays with a primary-vertex constraint, it would add almost nothing.
+- **PID** in the examples is MC truth.
+- **Gaudi**: no primary-vertex input; not tested in a Gaudi job.
+- The core's composite and merged-π0 measurement nodes have no tests.
 
 ## References
 
-### Fit algorithm
-
-- R. Moser & M. Roussarie, *"Mathematical methods for B-meson oscillation analyses"*,
-  Nucl. Instrum. Meth. A **384** (1997) 491–505.
-  The canonical reference for the Lagrange-multiplier decay-tree fitter formalism
-  used here (constraint matrix, Newton update, chi-square expression).
-
-### Software frameworks and data model
-
-- [Key4hep](https://key4hep.github.io/key4hep-doc/) — umbrella software stack
-  for future collider experiments.
-
-- [EDM4hep](https://github.com/key4hep/EDM4hep) — common event data model;
-  defines `ReconstructedParticle`, `Vertex`, and the 10-element upper-triangle
-  covariance convention used by `DTFParticle`.
-
-- [k4FWCore](https://github.com/key4hep/k4FWCore) — Gaudi-based framework layer
-  providing the `MultiTransformer` functional algorithm pattern used by
-  `DTFAlgorithm`.
-
-- [FCCAnalyses](https://github.com/HEP-FCC/FCCAnalyses) — RDataFrame-based
-  analysis framework for FCC studies; defines the `Analysis` class structure
-  and `RVec`-based free-function conventions used in `DTFFunctions`.
-
----
+- W. D. Hulsbergen, *Decay chain fitting with a Kalman filter*,
+  Nucl. Instrum. Meth. A 552 (2005) 566,
+  [arXiv:physics/0503191](https://arxiv.org/abs/physics/0503191).
+- [Key4hep](https://key4hep.github.io/key4hep-doc/),
+  [EDM4hep](https://github.com/key4hep/EDM4hep),
+  [k4FWCore](https://github.com/key4hep/k4FWCore),
+  [FCCAnalyses](https://github.com/HEP-FCC/FCCAnalyses),
+  [k4SimDelphes](https://github.com/key4hep/k4SimDelphes).
 
 ## License
 
-This project is licensed under the [Apache License, Version 2.0](LICENSE),
-consistent with the rest of the Key4hep software ecosystem (k4FWCore, EDM4hep,
-podio, FCCAnalyses).
-
-Source files should carry the following SPDX header:
+[Apache License 2.0](LICENSE), as the rest of Key4hep. Source files carry
 
 ```cpp
 // SPDX-FileCopyrightText: Copyright (c) 2026 CERN
@@ -445,11 +379,10 @@ Source files should carry the following SPDX header:
 
 ## Contributing
 
-Contributions are welcome. Please open an issue or pull request on GitHub.
-The project follows the Key4hep coding conventions and uses `clang-format`
-(LLVM style) for formatting.
+Issues and pull requests are welcome on GitHub. Code follows the Key4hep
+conventions and is formatted with `clang-format`.
 
 ## Acknowledgements
 
-The initial skeleton of this project was developed with the assistance of
+Parts of this project were developed with the assistance of
 [Claude](https://www.anthropic.com/claude) (Anthropic).

@@ -8,7 +8,7 @@
 #include "k4DTF/ErrCode.h"
 #include "core/FitParams.h"
 
-namespace k4dtf {
+namespace k4DTF {
 
 class KalmanCalculator {
 public:
@@ -26,6 +26,7 @@ private:
   int              m_nparameters{0};
   Eigen::VectorXd  m_r;
   Eigen::MatrixXd  m_H;
+  Eigen::MatrixXd  m_V;  ///< constraint covariance (weighted), zero if none
   Eigen::MatrixXd  m_matrixCGT;
   Eigen::MatrixXd  m_matrixR;
   Eigen::MatrixXd  m_matrixRinv;
@@ -34,4 +35,4 @@ private:
   int              m_ierr{0};
 };
 
-} // namespace k4dtf
+} // namespace k4DTF
