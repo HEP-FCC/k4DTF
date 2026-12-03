@@ -11,12 +11,6 @@
 // in-memory classes such as DTFParticle (std::optional member) out of the
 // I/O dictionary. Analysis scripts declare the headers, so classes are
 // available to the interpreter without dictionary entries.
-#pragma link C++ function k4DTF::DTF_chi2;
-#pragma link C++ function k4DTF::DTF_prob;
-#pragma link C++ function k4DTF::DTF_mass;
-#pragma link C++ function k4DTF::DTF_fittedParticles;
-#pragma link C++ function k4DTF::DTF_chi2_single;
-
 // candidate building, truth matching and candidate fits (DTFInput.h, DTFFunctions.h)
 #pragma link C++ function k4DTF::recoToMC;
 #pragma link C++ function k4DTF::truthPDG;

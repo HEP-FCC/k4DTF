@@ -6,87 +6,10 @@
 #include <cmath>
 #include <exception>
 
-#include "k4DTF/ParticleTable.h"
 #include "k4DTF/TreeInput.h"
 
 namespace k4DTF {
 
-// ---------------------------------------------------------------------------
-// One-call functions (momentum-only)
-// ---------------------------------------------------------------------------
-
-namespace {
-
-k4DTF::FitResult fitParticles(const RVecRCP& particles, const std::string& decayDesc, int motherPdg,
-                              float motherMass) {
-  const auto desc = DecayDescriptor::fromString(decayDesc);
-  std::vector<DTFParticle> leaves;
-  for (const auto& rp : particles) leaves.push_back(DTFParticle::fromEDM4hep(rp));
-  auto input = makeDecayNodeInput(desc, leaves);
-  if (motherPdg > 0 && motherMass > 0.0f) {
-    input.applyMassConstraint = true;
-    input.massConstraintValue = motherMass;
-  }
-  return k4DTF::DecayTreeFitter().fit(input);
-}
-
-edm4hep::ReconstructedParticleData toEDM4hep(const k4DTF::NodeResult& n, float charge) {
-  edm4hep::ReconstructedParticleData rp{};
-  rp.PDG = n.pdgCode;
-  rp.momentum = {static_cast<float>(n.p4(0)), static_cast<float>(n.p4(1)), static_cast<float>(n.p4(2))};
-  rp.energy = static_cast<float>(n.p4(3));
-  rp.mass = static_cast<float>(n.mass);
-  rp.charge = charge;
-  for (int i = 0, k = 0; i < 4; ++i)
-    for (int j = 0; j <= i; ++j, ++k) rp.covMatrix[k] = static_cast<float>(n.p4Cov(i, j));
-  return rp;
-}
-
-}  // namespace
-
-RVecF DTF_chi2(const RVecRCP& particles, const std::string& decayDesc, int motherPdg, float motherMass) {
-  try {
-    const auto r = fitParticles(particles, decayDesc, motherPdg, motherMass);
-    if (r.converged()) return {static_cast<float>(r.chi2)};
-  } catch (const std::exception&) {
-  }
-  return {-1.0f};
-}
-
-RVecF DTF_prob(const RVecRCP& particles, const std::string& decayDesc, int motherPdg, float motherMass) {
-  try {
-    const auto r = fitParticles(particles, decayDesc, motherPdg, motherMass);
-    if (r.converged() && r.ndf > 0) return {static_cast<float>(r.prob())};
-  } catch (const std::exception&) {
-  }
-  return {-1.0f};
-}
-
-RVecF DTF_mass(const RVecRCP& particles, const std::string& decayDesc, int motherPdg, float motherMass) {
-  try {
-    const auto r = fitParticles(particles, decayDesc, motherPdg, motherMass);
-    if (r.converged() && !r.nodes.empty()) return {static_cast<float>(r.nodes.front().mass)};
-  } catch (const std::exception&) {
-  }
-  return {-1.0f};
-}
-
-RVecRCP DTF_fittedParticles(const RVecRCP& particles, const std::string& decayDesc, int motherPdg,
-                            float motherMass) {
-  RVecRCP out;
-  try {
-    const auto r = fitParticles(particles, decayDesc, motherPdg, motherMass);
-    if (!r.converged()) return out;
-    for (const auto& n : r.nodes) out.push_back(toEDM4hep(n, static_cast<float>(ParticleTable::charge(n.pdgCode))));
-  } catch (const std::exception&) {
-  }
-  return out;
-}
-
-float DTF_chi2_single(const RVecRCP& daughters, const std::string& decayDesc, int motherPdg, float motherMass) {
-  const auto v = DTF_chi2(daughters, decayDesc, motherPdg, motherMass);
-  return v.empty() ? -1.0f : v[0];
-}
 
 // ---------------------------------------------------------------------------
 // Decay-tree fit of candidates built with k4DTF::CandidateBuilder

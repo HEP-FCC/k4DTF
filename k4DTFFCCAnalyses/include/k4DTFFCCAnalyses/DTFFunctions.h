@@ -8,42 +8,18 @@
 #include <vector>
 
 #include "ROOT/RVec.hxx"
-#include "edm4hep/ReconstructedParticleData.h"
 #include "k4DTF/DTFParticle.h"
 #include "k4DTF/DecayDescriptor.h"
 #include "k4DTF/DecayTreeFitter.h"
 #include "k4DTF/FitResult.h"
 #include "k4DTFFCCAnalyses/DTFInput.h"
 
-/// RDataFrame-compatible functions for the decay-tree fitter.
-///
-/// Two levels:
-///  - DTFRunner + fit* extractors: candidates from k4DTF::CandidateBuilder,
-///    charged leaves with their tracks (helix) and an optional primary vertex.
-///    This is the full decay-tree fit with vertices.
-///  - DTF_*: the earlier one-call functions on a list of reconstructed
-///    particles. They use the 4-momentum covariance of the particles only (no
-///    tracks, so no vertices), which Delphes leaves empty.
+/// RDataFrame-compatible decay-tree fit of candidates built with
+/// k4DTF::CandidateBuilder: DTFRunner fits them (tracks, photon clusters and
+/// an optional primary vertex), the fit* functions extract per-candidate
+/// columns.
 namespace k4DTF {
 
-using RVecRCP = ROOT::VecOps::RVec<edm4hep::ReconstructedParticleData>;
-using RVecF = ROOT::VecOps::RVec<float>;
-
-// ---------------------------------------------------------------------------
-// One-call functions (momentum-only)
-// ---------------------------------------------------------------------------
-
-/// chi2 of the fit of `particles` (leaves in descriptor order); with
-/// motherPdg/motherMass > 0 the head is mass-constrained. {-1} on failure.
-RVecF DTF_chi2(const RVecRCP& particles, const std::string& decayDesc, int motherPdg = -1, float motherMass = -1.0f);
-RVecF DTF_prob(const RVecRCP& particles, const std::string& decayDesc, int motherPdg = -1, float motherMass = -1.0f);
-/// Fitted mass of the head.
-RVecF DTF_mass(const RVecRCP& particles, const std::string& decayDesc, int motherPdg = -1, float motherMass = -1.0f);
-/// Fitted particles: every node in descriptor pre-order (head first).
-RVecRCP DTF_fittedParticles(const RVecRCP& particles, const std::string& decayDesc, int motherPdg = -1,
-                            float motherMass = -1.0f);
-float DTF_chi2_single(const RVecRCP& daughters, const std::string& decayDesc, int motherPdg = -1,
-                      float motherMass = -1.0f);
 
 // ---------------------------------------------------------------------------
 // Decay-tree fit of candidates built with k4DTF::CandidateBuilder

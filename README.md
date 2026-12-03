@@ -139,7 +139,6 @@ it is usually loading an older installation.
 |---|---|
 | `test_k4DTF` (Catch2) | descriptor parser, particle table, EDM4hep conversions, helix conventions, toy-MC pulls, candidate building and truth matching on synthetic events, the cross-check against the global fit |
 | `test_pulls` | the statistics of `k4dtf_pulls.py` |
-| `test_fccanalyses_pipeline` | the legacy `DTF_*` RDataFrame functions in PyROOT |
 
 `./build/test/test_k4DTF "[crosscheck]"` prints the cross-check summary;
 `K4DTF_CROSSCHECK_EVENTS=5000` runs more events.
@@ -215,10 +214,6 @@ Things to know:
   `fitNodeDecayVertex`, `fitNodeDecayVertexErr`, `fitNodeCtau`,
   `fitNodeCtauErr`, `fitNodeDecayLength`, `fitNodeDecayLengthErr`; per
   candidate: `fitStatus`, `fitChi2`, `fitNdf`, `fitNIter`, `fitProb`.
-- The older one-call functions `DTF_chi2`, `DTF_prob`, `DTF_mass`,
-  `DTF_fittedParticles` (and `examples/analysis_B0_to_Kpi.py`) fit momenta
-  only, from the particles' 4-momentum covariance, without tracks or
-  vertices.
 
 ### C++ library
 
@@ -342,12 +337,11 @@ k4DTF/
 │   └── src/core/                  nodes, Kalman filter, parameters
 ├── k4DTFFCCAnalyses/              RDataFrame functions
 │   ├── DTFInput.h                 candidates, truth matching, PV and photon helpers
-│   └── DTFFunctions.h             DTFRunner, fit* extractors, legacy DTF_* functions
+│   └── DTFFunctions.h             DTFRunner, fit* extractors
 ├── k4DTFGaudi/                    DTFAlgorithm
 ├── tools/                         k4dtf-validate, k4dtf_pulls.py
 ├── examples/
 │   ├── dtf_test_samples/          generation, stage-1 script, validation guide
-│   └── analysis_B0_to_Kpi.py      legacy DTF_* example
 └── test/                          Catch2 tests, toy MC, global-fit cross-check
 ```
 
