@@ -57,9 +57,9 @@ fetch() {  # fetch <path inside FCC-config/FCCee>
       "https://raw.githubusercontent.com/HEP-FCC/FCC-config/main/FCCee/${rel}"
   fi
 }
-#fetch Delphes/card_IDEA.tcl
-cp "${HERE}/card_IDEA.tcl" "${WORK}"
-#fetch Delphes/edm4hep_IDEA.tcl
+fetch Delphes/card_IDEA.tcl
+fetch Delphes/edm4hep_IDEA.tcl
+sed -i '/add GenParticleCollections/s/^\([[:space:]]*\)# /\1/' ${WORK}/edm4hep_IDEA.tcl
 fetch Generator/EvtGen/DECAY.DEC
 fetch Generator/EvtGen/evt.pdl
 cp "${HERE}/${DECFILE}" "${WORK}/"

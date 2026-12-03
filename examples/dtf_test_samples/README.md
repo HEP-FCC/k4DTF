@@ -22,9 +22,11 @@ Each mode includes its charge conjugate.
 
 | Mode | Descriptor | Node labels (pre-order) | Tests |
 |---|---|---|---|
-| `Bd2DstPi` | `B0 -> (D*(2010)- -> (D~0 -> K+ pi-) pi-) pi+` | `B Dst D0 K piD0 piSoft piB` | three levels; D* resonance at the B vertex with a soft pion; displaced D0 |
-| `Bu2D0K` | `B- -> (D0 -> K- pi+) K-` | `B D0 KD0 piD0 KB` | the simplest two-vertex chain |
-| `Bu2D0Pi_KPiPi0` | `B- -> (D0 -> K- pi+ (pi0 -> gamma gamma)) pi-` | `B D0 KD0 piD0 pi0 g1 g2 piB` | resolved π0: two photon clusters from the D0 vertex |
+| `Bd2DstPi` | `B0 -> (D*(2010)- -> (D~0 -> K+ pi-) pi-) pi+` | `B Dst D0 D0_K D0_pi Dst_pi B_pi` | three levels; D* resonance at the B vertex with a soft pion; displaced D0 |
+| `Bu2D0K_D02KPi` | `B- -> (D0 -> K- pi+) K-` | `B D0 D0_K D0_pi B_K` | the simplest two-vertex chain |
+| `Bu2D0K_D02KSPiPi` | `B- -> (D0 -> (KS0 -> pi+ pi-) pi+) K-` | `B D0 KS KS_pip KS_pim D0_pip D0_pim B_K` | as above, but with a long-lived KS |
+| `Bu2D0Pi_D02KPiPi0` | `B- -> (D0 -> K- pi+ (pi0 -> gamma gamma)) pi-` | `B D0 D0_K D0_pi D0_pi0 pi0_g1 pi0_g2 B_pi` | as above, but with a neutral |
+| `Bd2D0Pi0_D02KK` | `B0 -> (D~0 -> K- K+) (pi0 -> gamma gamma) ` | `B D0 D0_Km D0_Kp D0_pi0 pi0_g1 pi0_g2` | example where DTF necessary for B0 vertex |
 
 Every event has one signal B; the other b hadron decays generically, so there
 are also combinatorial background candidates. Each mode has two fits:
