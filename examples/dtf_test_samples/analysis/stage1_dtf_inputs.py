@@ -17,7 +17,13 @@ Run (after building k4DTF and calling k4_local_repo in its source tree):
         -o dtf_inputs_Bd2DstPi.root -- --mode Bd2DstPi
 
 Extra options after "--": --mode, --max-candidates, --no-cc, --keep-empty,
---signal-only, --photon-errors
+--signal-only, --photon-errors, --beamspot, --pv, --radiation.
+
+The PV constraint uses cand_PV, one primary vertex per candidate. By default
+(--pv candidate) it is refitted without the candidate's tracks, which are
+otherwise used twice. --pv event uses PV_reco for all candidates; --pv truth
+fits it from the tracks of MC particles made at the true PV, to check
+whether the PV fit is biased by tracks from heavy-flavour decays.
 
 With --signal-only, candidates are built only from reconstructed particles
 that come from a decay of the head particle (by MC truth), and only fully
@@ -52,7 +58,7 @@ MODES = {
         'descriptor': 'B- -> (D0 -> K- pi+) K-',
         'labels': ['B', 'D0', 'D0_K', 'D0_pi', 'B_K'],
         'mass_windows': {521: (4.9, 5.7), 421: (1.80, 1.93)},
-        'fits': {'DTF': ([], False), 'DTFPV': ([421], True)},
+        'fits': {'DTF': ([], False), 'DTFPV': ([421], True), 'DTFPVMB': ([521,421], True)},
         'derived': {},
     },
     'Bu2D0K_D02KSPiPi': {
@@ -72,8 +78,8 @@ MODES = {
     'Bd2D0Pi0_D02KK': {
         'descriptor': 'B0 -> (D~0 -> K- K+) (pi0 -> gamma gamma)',
         'labels': ['B', 'D0', 'D0_Km', 'D0_Kp', 'B_pi0', 'pi0_g1', 'pi0_g2'],
-        'mass_windows': {511: (4.9, 5.7), 421: (1.70, 2.00), 111: (0.09, 0.18)},
-        'fits': {'DTF': ([], False), 'DTFPV': ([511,421, 111], True)},
+        'mass_windows': {511: (0.9, 15.7), 421: (0.70, 12.00), 111: (0.009, 10.18)},
+        'fits': {'DTF': ([], False), 'DTFPV': ([421, 111], True), 'DTFPVMB': ([511,421, 111], True)},
         'derived': {},
     },    
 }
@@ -93,8 +99,11 @@ CALORIMETER = {
     'halfLength': 2500.,
  }
 
-# Luminous region [um] for the primary-vertex fit; must match the Pythia card.
-BEAMSPOT_UM = (4.5, 20e-3, 300.)
+# Luminous region [um] for the primary-vertex fit; must match the Pythia card
+# (Beams:sigmaVertex{X,Y,Z} [mm]). Default: generation/p8_ee_Zbb_ecm91_EvtGen_DTF.cmd.
+# Other cards: --beamspot X Y Z, e.g. --beamspot 5.96 0.0238 397.
+#BEAMSPOT_UM = (4.5, 20e-3, 300.)
+BEAMSPOT_UM = (5.96, 23.8e-3, 397.)
 
 # Column names in EDM4hep v1 files from k4SimDelphes, with older spellings
 # as fallbacks. The first name found in the input is used.
@@ -143,6 +152,8 @@ def declare_config(mode, cfg, max_candidates, include_cc):
     ROOT.gInterpreter.Declare(f'''
 #ifndef K4DTF_CFG_{mode.upper()}
 #define K4DTF_CFG_{mode.upper()}
+#include "FCCAnalyses/VertexFitterSimple.h"
+#include "FCCAnalyses/VertexingUtils.h"
 namespace {ns} {{
 const k4DTF::CalorimeterResolution calo = [] {{
   k4DTF::CalorimeterResolution c;
@@ -153,6 +164,24 @@ const k4DTF::CandidateBuilder builder("{cfg["descriptor"]}", {cpp_windows(cfg["m
                                       {"true" if include_cc else "false"}, {max_candidates});
 const k4DTF::TruthMatcher matcher(builder);
 {fits}
+
+// Primary-vertex fit with beam-spot constraint (sizes in um, centred at 0);
+// the beam spot alone if fewer than two tracks are left.
+edm4hep::VertexData fitPV(const k4DTF::Vec_ts& tracks, double sx, double sy, double sz) {{
+  if (tracks.size() >= 2) {{
+    auto v = FCCAnalyses::VertexFitterSimple::VertexFitter_Tk(1, tracks, true, sx, sy, sz, 0., 0., 0.);
+    if (v.ntracks >= 2) return FCCAnalyses::VertexingUtils::get_VertexData(v);
+  }}
+  return k4DTF::beamSpotVertex(sx, sy, sz);
+}}
+
+// One PV per candidate, e.g. refitted without the candidate's tracks.
+k4DTF::Vec_vtx fitPVs(const k4DTF::Vec_tsList& tracks, double sx, double sy, double sz) {{
+  k4DTF::Vec_vtx out;
+  out.reserve(tracks.size());
+  for (const auto& t : tracks) out.push_back(fitPV(t, sx, sy, sz));
+  return out;
+}}
 }}
 #endif
 ''')
@@ -185,7 +214,17 @@ class Analysis():
                             help='Keep events without candidates')
         parser.add_argument('--photon-errors', default='file', choices=['file', 'model'],
                             help='Photon position/energy errors from the file when it has them (default), '
-                                 'or always from CALORIMETER')        
+                                 'or always from CALORIMETER')
+        parser.add_argument('--beamspot', type=float, nargs=3, metavar=('X', 'Y', 'Z'), default=BEAMSPOT_UM,
+                            help='luminous region sigmas [um] for the PV fit; must match the Pythia card '
+                                 '(default %s)' % (BEAMSPOT_UM,))
+        parser.add_argument('--pv', default='candidate', choices=['candidate', 'event', 'truth'],
+                            help='primary vertex for the PV constraint: refitted for every candidate '
+                                 'without its tracks (default); one per event, from all primary tracks; '
+                                 'or (diagnostic) from the tracks of MC particles made at the true PV')
+        parser.add_argument('--radiation', action='store_true',
+                            help='write <node>_nRadiated, <node>_radiatedE and cand_radiatedE: photons '
+                                 'radiated in the decays (PHOTOS), which the fitted momenta miss')        
         parser.add_argument('--signal-only', action='store_true',
                             help='Build candidates only from particles of the signal decay (MC truth) '
                                  'and keep only truth-matched candidates; much faster, no background')
@@ -210,7 +249,7 @@ class Analysis():
         before building the graph.
         '''
         ns, cfg = self.ns, self.cfg
-        bsx, bsy, bsz = BEAMSPOT_UM
+        bsx, bsy, bsz = self.ana_args.beamspot        
         plan = [
             # per reconstructed particle
             ('Bz', bz_expr, True),
@@ -263,7 +302,32 @@ class Analysis():
         plan += [(f'PV_true_{a}', f'k4DTF::truePrimaryVertex(Particle, {k})', True)
                  for k, a in enumerate('xyz')]
         plan.append(('cand_nLeavesInPV', 'k4DTF::nLeavesInPV(cands, RP_ts, PV_tracks)', True))
+        # the PV of every candidate, for the PV constraint
+        bs = f'{bsx}, {bsy}, {bsz}'
+        if self.ana_args.pv == 'candidate':
+            plan += [
+                ('cand_PVtracks', 'k4DTF::pvTracksWithoutCandidate(cands, RP_ts, PV_tracks)', False),
+                ('cand_PV', f'{ns}::fitPVs(cand_PVtracks, {bs})', True),
+                ('cand_PVnTracks', 'k4DTF::nTracks(cand_PVtracks)', True),
+            ]
+        elif self.ana_args.pv == 'event':
+            plan += [
+                ('cand_PV', 'k4DTF::Vec_vtx(k4DTF::nCandidates(cands), PV_reco)', True),
+                ('cand_PVnTracks', 'k4DTF::Vec_i(k4DTF::nCandidates(cands), PV_nTracks)', True),
+            ]
+        else:
+            plan += [
+                ('PV_truthTracks', 'k4DTF::truthPrimaryTracks(RP_ts, RP_mcIdx, Particle)', False),
+                ('PV_truthReco', f'{ns}::fitPV(PV_truthTracks, {bs})', True),
+                ('cand_PV', 'k4DTF::Vec_vtx(k4DTF::nCandidates(cands), PV_truthReco)', True),
+                ('cand_PVnTracks', 'k4DTF::Vec_i(k4DTF::nCandidates(cands), '
+                                   'static_cast<int>(PV_truthTracks.size()))', True),
+            ]
+        if self.ana_args.radiation:
+            plan.append(('cand_radiatedE', 'k4DTF::candidateRadiatedEnergy(truth, Particle, k4dtf_mcDaughters)',
+                         True))
 
+        
         # leaves and composite nodes
         for label, node, leaf in self.nodes:
             plan.append((f'{label}_mc', f'k4DTF::nodeMCParticle(truth, Particle, {node})', True))
@@ -285,6 +349,13 @@ class Analysis():
                     (f'{label}_trueCtau', f'k4DTF::nodeTrueCtau(truth, Particle, k4dtf_mcDaughters, {node})',
                      True),
                 ]
+                if self.ana_args.radiation:
+                    plan += [
+                        (f'{label}_nRadiated', f'k4DTF::nodeNRadiated(truth, Particle, k4dtf_mcDaughters, {node})',
+                         True),
+                        (f'{label}_radiatedE',
+                         f'k4DTF::nodeRadiatedEnergy(truth, Particle, k4dtf_mcDaughters, {node})', True),
+                    ]                
                 for k, a in enumerate('xyz'):
                     plan += [
                         (f'{label}_trueProdVtx_{a}',
@@ -298,7 +369,7 @@ class Analysis():
         for fit in cfg['fits']:
             fits = f'{fit}_fits'
             clusters = 'RP_cluster, ' if self.has_photons else ''
-            plan.append((fits, f'{ns}::fit_{fit}(cands, ReconstructedParticles, RP_ts, {clusters}Bz, PV_reco)',
+            plan.append((fits, f'{ns}::fit_{fit}(cands, ReconstructedParticles, RP_ts, {clusters}Bz, cand_PV)',
                          False))
             plan += [(f'{fit}_{col}', f'k4DTF::{func}({fits})', True)
                      for col, func in [('status', 'fitStatus'), ('chi2', 'fitChi2'), ('ndf', 'fitNdf'),

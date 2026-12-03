@@ -22,7 +22,8 @@ namespace k4DTF {
 /// it is the tower centre. Relative to the true impact point (itself anywhere
 /// in the tower) the error is then the difference of two uniform
 /// distributions, size / sqrt(6), or one, size / sqrt(12).
-/// k4SimDelphes v00-09 writes size / sqrt(12) in both cases.
+/// Delphes (ErrorTheta/ErrorPhi, written out by k4SimDelphes v00-09) reports
+/// size / sqrt(12) in both cases.  
 struct CalorimeterResolution {
   double towerSize{0.02};       ///< tower size in eta and in phi
   bool smearTowerCenter{true};  ///< Delphes SmearTowerCenter

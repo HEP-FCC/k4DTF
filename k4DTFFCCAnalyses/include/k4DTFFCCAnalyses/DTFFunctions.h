@@ -77,6 +77,12 @@ public:
                      float Bz, const edm4hep::VertexData& pv) const;
   RVecFit operator()(const Candidates& c, const Vec_rp& recos, const Vec_ts& tsPerReco, const Vec_cl& clusterPerReco,
                      float Bz) const;
+  /// Fit with one primary vertex per candidate (pvPerCandidate[j], e.g. a
+  /// refit without the candidate's tracks), with or without photon clusters.
+  RVecFit operator()(const Candidates& c, const Vec_rp& recos, const Vec_ts& tsPerReco, float Bz,
+                     const Vec_vtx& pvPerCandidate) const;
+  RVecFit operator()(const Candidates& c, const Vec_rp& recos, const Vec_ts& tsPerReco, const Vec_cl& clusterPerReco,
+                     float Bz, const Vec_vtx& pvPerCandidate) const;
 
   /// Leaves of candidate j as DTFParticles (mass hypotheses, tracks and
   /// clusters attached).
@@ -95,7 +101,8 @@ private:
   k4DTF::DecayTreeFitter m_fitter;
 
   RVecFit run(const Candidates& c, const Vec_rp& recos, const Vec_ts& tsPerReco, const Vec_cl& clusterPerReco,
-              float Bz, const std::optional<k4DTF::InteractionPointInput>& pv) const;
+              float Bz, const std::optional<k4DTF::InteractionPointInput>& pv,
+              const Vec_vtx* pvPerCandidate = nullptr) const;
 };
 
 /// Fit status as the k4DTF::ErrCode bit pattern: 0 = success.

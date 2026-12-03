@@ -24,6 +24,9 @@ endif()
 if(NOT Python3_FOUND)
   message(STATUS "Python3 not found — skipping FCCAnalyses pipeline test")
 else()
+  add_test(NAME test_pulls
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/test_pulls.py
+  )  
   add_test(NAME test_fccanalyses_pipeline
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_fccanalyses_pipeline.py
   )

@@ -50,7 +50,9 @@ using Vec_i = ROOT::VecOps::RVec<int>;
 using Vec_f = ROOT::VecOps::RVec<float>;
 using Vec_d = ROOT::VecOps::RVec<double>;
 using Vec_cand = ROOT::VecOps::RVec<Vec_i>;
-
+using Vec_vtx = ROOT::VecOps::RVec<edm4hep::VertexData>;
+using Vec_tsList = ROOT::VecOps::RVec<Vec_ts>;
+  
 /// Value written for quantities that are not available (unmatched, not fitted).
 constexpr float kInvalid = -999.f;
 
@@ -99,7 +101,8 @@ Vec_ts trackStatePerReco(const Vec_rp& recos, const Vec_i& rpTrackIdx, const Vec
 ///   - position covariance: the cluster's; else calo.positionCovariance();
 ///   - energy: the particle's; its error: the cluster's, else from calo.
 /// With modelErrors the errors always come from calo, also for files that
-/// have them: k4SimDelphes v00-09 writes tower size / sqrt(12), while the
+/// have them: Delphes reports tower size / sqrt(12) (k4SimDelphes v00-09
+/// writes it to the cluster), while the  
 /// error of a position drawn uniformly within the tower (Delphes
 /// SmearTowerCenter, as in the IDEA card) is tower size / sqrt(6).
 Vec_cl photonClusterPerReco(const Vec_rp& recos, const Vec_i& rpClusterIdx, const Vec_cl& photonClusters,
@@ -182,6 +185,24 @@ Vec_cl leafClusters(const Candidates& c, const Vec_cl& clusterPerReco, int leaf)
 /// descriptor's leaf mass hypotheses.
 Vec_f nodeMass(const Candidates& c, const Vec_rp& recos, const CandidateBuilder& b, int node);
 
+/// Primary-vertex tracks without the candidate's own, for every candidate:
+/// the input of a per-candidate PV refit. Tracks are compared by their
+/// parameters, as in nLeavesInPV().
+Vec_tsList pvTracksWithoutCandidate(const Candidates& c, const Vec_ts& tsPerReco, const Vec_ts& pvTracks);
+
+/// A vertex at (x, y, z) [mm] with the beam-spot sizes sx, sy, sz [um] as
+/// errors: the PV when too few tracks are left for a fit.
+edm4hep::VertexData beamSpotVertex(double sx, double sy, double sz, double x = 0, double y = 0, double z = 0);
+
+/// Number of tracks per entry (e.g. of pvTracksWithoutCandidate()).
+Vec_i nTracks(const Vec_tsList& tracks);
+
+/// Track states of the reconstructed particles whose MC particle was made at
+/// the true primary vertex (within `tolerance` [mm]): an MC-truth selection
+/// of primary tracks, to check the primary-vertex fit (no tracks from b or c
+/// decays, KS or Lambda). recoMC from recoToMC().
+Vec_ts truthPrimaryTracks(const Vec_ts& tsPerReco, const Vec_i& recoMC, const Vec_mc& mc, double tolerance = 1e-3);
+
 /// Number of the candidate's leaf tracks that were used in a primary-vertex
 /// fit (pvTracks, e.g. VertexFitterSimple::get_PrimaryTracks).
 Vec_i nLeavesInPV(const Candidates& c, const Vec_ts& tsPerReco, const Vec_ts& pvTracks);
@@ -221,6 +242,18 @@ private:
 /// selectCandidates(c, mask)).
 TruthMatch selectCandidates(const TruthMatch& t, const Vec_i& mask);
 
+/// Photons radiated in the decay of node `node` (PHOTOS): MC photon
+/// daughters of the node's MC particle that are not themselves nodes of the
+/// candidate. The truth matcher accepts them, but the fitted momentum misses
+/// them. Number per candidate; 0 for unmatched nodes and leaves.
+Vec_i nodeNRadiated(const TruthMatch& t, const Vec_mc& mc, const Vec_i& mcDaughters, int node);
+
+/// Energy [GeV] of those photons per candidate.
+Vec_f nodeRadiatedEnergy(const TruthMatch& t, const Vec_mc& mc, const Vec_i& mcDaughters, int node);
+
+/// Energy [GeV] of the photons radiated anywhere in the candidate's tree.
+Vec_f candidateRadiatedEnergy(const TruthMatch& t, const Vec_mc& mc, const Vec_i& mcDaughters);
+  
 /// Matched MC particle of node `node` for every candidate (default-constructed,
 /// PDG 0, if not matched). For the head this is the decaying particle.
 Vec_mc nodeMCParticle(const TruthMatch& t, const Vec_mc& mc, int node);

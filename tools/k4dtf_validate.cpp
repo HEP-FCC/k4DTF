@@ -17,6 +17,12 @@
 ///
 /// Output tree "candidates" (kInvalid = -999 where not available):
 ///   event, cand, nCand, isCC, isSignal
+///   nLeavesInPV, pvNTracks                            tracks of the candidate in the event PV fit,
+///                                                     tracks in the PV used (cand_PVnTracks)
+///   <node>_nRadiated, <node>_radiatedE, radiatedE     photons radiated in the decays (stage 1 --radiation)
+///
+/// The PV constraint and pv_* use cand_PV (one PV per candidate, stage 1
+/// --pv) if the input has it, else PV_reco.
 ///   status, chi2, ndf, nIter, prob                    fit summary
 ///   pv_{true,reco,pull}_{x,y,z}                       primary vertex input vs MC
 ///   <node>_trueM, _trueP, _fitM, _fitMErr, _fitP, _pullP    every node
@@ -165,6 +171,8 @@ int main(int argc, char** argv) {
     std::cerr << "k4dtf-validate: cannot open " << opt.input << "\n";
     return 1;
   }
+  auto* eventTree = in->Get<TTree>("events");
+  auto hasBranch = [&](const std::string& b) { return eventTree && eventTree->GetBranch(b.c_str()) != nullptr; };  
   TTreeReader reader("events", in.get());
   TTreeReaderValue<float> Bz(reader, "Bz");
   TTreeReaderValue<edm4hep::VertexData> pvReco(reader, "PV_reco");
@@ -173,7 +181,17 @@ int main(int argc, char** argv) {
     pvTrue[k] = std::make_unique<TTreeReaderValue<double>>(reader, (std::string("PV_true_") + "xyz"[k]).c_str());
   TTreeReaderArray<int> isCC(reader, "cand_isCC");
   TTreeReaderArray<int> isSignal(reader, "cand_isSignal");
+  TTreeReaderArray<int> nLeavesInPV(reader, "cand_nLeavesInPV");
+  TTreeReaderValue<int> pvNTracks(reader, "PV_nTracks");
 
+  // one PV per candidate (stage 1 --pv), else PV_reco for all
+  std::unique_ptr<TTreeReaderArray<edm4hep::VertexData>> candPV;
+  std::unique_ptr<TTreeReaderArray<int>> candPVnTracks;
+  if (hasBranch("cand_PV")) {
+    candPV = std::make_unique<TTreeReaderArray<edm4hep::VertexData>>(reader, "cand_PV");
+    candPVnTracks = std::make_unique<TTreeReaderArray<int>>(reader, "cand_PVnTracks");
+  }
+  std::cout << "k4dtf-validate: primary vertex from " << (candPV ? "cand_PV (per candidate)" : "PV_reco") << "\n";  
   using RecoArr = TTreeReaderArray<edm4hep::ReconstructedParticleData>;
   using TrackArr = TTreeReaderArray<edm4hep::TrackState>;
   using ClusterArr = TTreeReaderArray<edm4hep::ClusterData>;  
@@ -187,6 +205,10 @@ int main(int argc, char** argv) {
   std::map<int, std::unique_ptr<FArr>> preMass;
   std::map<int, std::unique_ptr<DArr>> trueCtau;
   std::map<int, std::array<std::unique_ptr<DArr>, 3>> trueVtx;
+  std::map<int, std::unique_ptr<TTreeReaderArray<int>>> nRadiated;
+  std::map<int, std::unique_ptr<FArr>> radiatedE;
+  std::unique_ptr<FArr> candRadiatedE;
+  if (hasBranch("cand_radiatedE")) candRadiatedE = std::make_unique<FArr>(reader, "cand_radiatedE");  
   const char* xyz[3] = {"x", "y", "z"};
 
   for (std::size_t n = 0; n < flat.size(); ++n) {
@@ -197,6 +219,10 @@ int main(int argc, char** argv) {
     trueCtau[n] = std::make_unique<DArr>(reader, (L + "_trueCtau").c_str());
     for (int k = 0; k < 3; ++k)
       trueVtx[n][k] = std::make_unique<DArr>(reader, (L + "_trueDecayVtx_" + xyz[k]).c_str());
+    if (hasBranch(L + "_nRadiated")) {
+      nRadiated[n] = std::make_unique<TTreeReaderArray<int>>(reader, (L + "_nRadiated").c_str());
+      radiatedE[n] = std::make_unique<FArr>(reader, (L + "_radiatedE").c_str());
+    }    
   }
   for (int n : leafNodes) {
     const auto& L = opt.labels[n];
@@ -209,7 +235,12 @@ int main(int argc, char** argv) {
 
   // --- output --------------------------------------------------------------------
   Row row;
-  for (const char* name : {"cand", "nCand", "isCC", "isSignal", "status", "ndf", "nIter"}) row.i[name] = -1;
+  for (const char* name : {"cand", "nCand", "isCC", "isSignal", "nLeavesInPV", "pvNTracks", "status", "ndf", "nIter"}) row.i[name] = -1;
+  for (const auto& [n, arr] : nRadiated) {
+    row.i[opt.labels[n] + "_nRadiated"] = -1;
+    row.f[opt.labels[n] + "_radiatedE"] = kInvalid;
+  }
+  if (candRadiatedE) row.f["radiatedE"] = kInvalid;  
   for (const char* name : {"chi2", "prob"}) row.f[name] = kInvalid;
   for (const char* c : {"x", "y", "z"})
     for (const char* q : {"pv_true_", "pv_reco_", "pv_pull_"}) row.f[std::string(q) + c] = kInvalid;
@@ -242,18 +273,26 @@ int main(int argc, char** argv) {
     if (opt.maxEvents >= 0 && nEvents >= opt.maxEvents) break;
     ++nEvents;
     const auto nCand = isCC.GetSize();
-    const auto pv = k4DTF::DTFVertex::fromEDM4hep(*pvReco);
-    std::optional<k4DTF::InteractionPointInput> ip;
-    if (opt.pv) ip = k4DTF::makeInteractionPoint(pv);
-
+    const auto eventPV = k4DTF::DTFVertex::fromEDM4hep(*pvReco);
+    
     for (std::size_t j = 0; j < nCand; ++j) {
       if (opt.signalOnly && !isSignal[j]) continue;
+      const auto pv = candPV ? k4DTF::DTFVertex::fromEDM4hep((*candPV)[j]) : eventPV;
+      std::optional<k4DTF::InteractionPointInput> ip;
+      if (opt.pv) ip = k4DTF::makeInteractionPoint(pv);      
       row.reset();
       row.event = reader.GetCurrentEntry();
       row.i["cand"] = static_cast<int>(j);
       row.i["nCand"] = static_cast<int>(nCand);
       row.i["isCC"] = isCC[j];
       row.i["isSignal"] = isSignal[j];
+      row.i["nLeavesInPV"] = nLeavesInPV[j];
+      row.i["pvNTracks"] = candPVnTracks ? (*candPVnTracks)[j] : *pvNTracks;
+      for (const auto& [n, arr] : nRadiated) {
+        row.i[opt.labels[n] + "_nRadiated"] = (*arr)[j];
+        row.f[opt.labels[n] + "_radiatedE"] = (*radiatedE[n])[j];
+      }
+      if (candRadiatedE) row.f["radiatedE"] = (*candRadiatedE)[j];
       ++nCands;
       nSignal += isSignal[j];
       for (int k = 0; k < 3; ++k) {

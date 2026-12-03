@@ -30,10 +30,14 @@ struct Prepared {
   Vec_i recoMC, pid;
   Vec_ts ts;
   std::vector<int> recoOf;  // MC index -> reco index
+  std::vector<int> prompt;  // MC indices of the prompt background
+  int fsr{-1};              // MC index of a photon radiated in the D0 decay
 };
 
-/// Event with one signal chain plus prompt background tracks and a photon.
-Prepared makeEvent(bool cc, bool mixed) {
+/// Event with one signal chain plus prompt background tracks and a photon;
+/// with `radiate`, the D0 decay also radiates a photon (PHOTOS), which is
+/// not reconstructed.
+Prepared makeEvent(bool cc, bool mixed, bool radiate = false) {
   Prepared p;
   const ROOT::Math::XYZPoint pv(0.003, -1e-5, 0.12);
   const int z = addZ(p.ev, pv);
@@ -43,6 +47,8 @@ Prepared makeEvent(bool cc, bool mixed) {
                       p.ev.addMC(-211, {-2.0, 0.3, 1.0, std::sqrt(5.09 + 0.0195)}, pv, z),
                       p.ev.addMC(321, {0.4, -1.5, -0.5, std::sqrt(2.66 + 0.2437)}, pv, z),
                       p.ev.addMC(22, {0.5, 0.5, 0.5, std::sqrt(0.75)}, pv, z)};
+  p.prompt = {bkg[0], bkg[1], bkg[2], bkg[3]};
+  if (radiate) p.fsr = p.ev.addMC(22, {0.03, 0.04, 0.0, 0.05}, p.chain.dVertex, p.chain.D0);  
   p.ev.finalise();
 
   p.recoOf.assign(p.ev.mc.size(), -1);
@@ -404,4 +410,107 @@ TEST_CASE("Photon clusters per reco: model errors replace the file's on request"
   // the file has tower size / sqrt(12): half the variance of the model
   CHECK_THAT(model[g].positionError[0], WithinRel(2.0 * p.clusters[g].positionError[0], 1e-4));
   CHECK_THAT(model[g].positionError[5], WithinRel(2.0 * p.clusters[g].positionError[5], 1e-4));
+
 }
+// ---------------------------------------------------------------------------
+// Primary vertex per candidate, truth PV tracks, radiated photons
+// ---------------------------------------------------------------------------
+
+TEST_CASE("PV tracks without the candidate's own, and the beam-spot fallback", "[input][pv]") {
+  const auto p = makeEvent(false, false);
+  const CandidateBuilder b(kBd, kWindows);
+  const auto cands = b(p.ev.recos, p.pid);
+  const auto truth = TruthMatcher(b)(cands, p.recoMC, p.ev.mc, p.ev.mcParents, p.ev.mcDaughters);
+  const int j = signalIndex(truth);
+  REQUIRE(j >= 0);
+
+  // a PV fit that picked up the bachelor pion of the signal
+  const Vec_ts pvTracks = {p.ts[p.recoOf[p.prompt[0]]], p.ts[p.recoOf[p.chain.piB]], p.ts[p.recoOf[p.prompt[1]]],
+                           p.ts[p.recoOf[p.prompt[2]]]};
+  const auto perCand = pvTracksWithoutCandidate(cands, p.ts, pvTracks);
+  REQUIRE(perCand.size() == cands.leaves.size());
+  CHECK(perCand[j].size() == 3);
+  CHECK(nTracks(perCand)[j] == 3);
+  CHECK(nLeavesInPV(cands, p.ts, pvTracks)[j] == 1);
+  for (const auto& t : perCand[j]) CHECK(t.D0 != p.ts[p.recoOf[p.chain.piB]].D0);
+
+  const auto bs = beamSpotVertex(4.5, 0.02, 300.0);
+  CHECK(bs.position.x == 0.f);
+  CHECK_THAT(bs.covMatrix[0], WithinRel(4.5 * 4.5 * 1e-6, 1e-6));
+  CHECK_THAT(bs.covMatrix[2], WithinRel(0.02 * 0.02 * 1e-6, 1e-6));
+  CHECK_THAT(bs.covMatrix[5], WithinRel(0.09, 1e-6));
+  CHECK(bs.covMatrix[1] == 0.f);
+}
+
+TEST_CASE("MC-truth primary tracks: only tracks made at the true PV", "[input][pv]") {
+  const auto p = makeEvent(false, false);
+  const auto prompt = truthPrimaryTracks(p.ts, p.recoMC, p.ev.mc);
+  // three prompt charged tracks; the photon has no track, the signal is displaced
+  REQUIRE(prompt.size() == 3);
+  for (int m : {p.prompt[0], p.prompt[1], p.prompt[2]}) {
+    const auto& ts = p.ts[p.recoOf[m]];
+    CHECK(std::any_of(prompt.begin(), prompt.end(), [&](const auto& t) { return t.D0 == ts.D0 && t.phi == ts.phi; }));
+  }
+}
+
+TEST_CASE("DTFRunner with one primary vertex per candidate", "[input][pv]") {
+  const auto p = makeEvent(false, false);
+  const CandidateBuilder b(kBd, kWindows);
+  const auto cands = b(p.ev.recos, p.pid);
+  const auto truth = TruthMatcher(b)(cands, p.recoMC, p.ev.mc, p.ev.mcParents, p.ev.mcDaughters);
+  const int j = signalIndex(truth);
+  REQUIRE(j >= 0);
+  const DTFRunner runner(b, {421}, true);
+
+  edm4hep::VertexData pv{};
+  pv.position = {float(p.chain.pv.X()), float(p.chain.pv.Y()), float(p.chain.pv.Z())};
+  pv.covMatrix[0] = 2e-5f;
+  pv.covMatrix[2] = 1e-8f;
+  pv.covMatrix[5] = 0.09f;
+  const auto single = runner(cands, p.ev.recos, p.ts, p.ev.Bz, pv);
+
+  // the same PV for every candidate gives the same fits
+  const auto same = runner(cands, p.ev.recos, p.ts, p.ev.Bz, Vec_vtx(cands.leaves.size(), pv));
+  REQUIRE(same[j].converged());
+  CHECK_THAT(same[j].chi2, WithinAbs(single[j].chi2, 1e-9));
+
+  // a PV for this candidate 50 um off in x pulls the fit
+  auto moved = Vec_vtx(cands.leaves.size(), pv);
+  moved[j].position.x += 0.05f;
+  const auto shifted = runner(cands, p.ev.recos, p.ts, p.ev.Bz, moved);
+  REQUIRE(shifted[j].converged());
+  CHECK(shifted[j].chi2 > single[j].chi2 + 10);
+}
+
+TEST_CASE("Photons radiated in the decay are counted per node", "[input][radiation]") {
+  for (const bool radiate : {false, true}) {
+    const auto p = makeEvent(false, false, radiate);
+    const CandidateBuilder b(kBd, kWindows);
+    const auto cands = b(p.ev.recos, p.pid);
+    const auto truth = TruthMatcher(b)(cands, p.recoMC, p.ev.mc, p.ev.mcParents, p.ev.mcDaughters);
+    const int j = signalIndex(truth);
+    // the radiated photon does not stop the candidate being signal
+    REQUIRE(j >= 0);
+    // nodes: 0 B, 1 D*, 2 D0, 3.. leaves
+    const auto& mc = p.ev.mc;
+    CHECK(nodeNRadiated(truth, mc, p.ev.mcDaughters, 0)[j] == 0);
+    CHECK(nodeNRadiated(truth, mc, p.ev.mcDaughters, 1)[j] == 0);
+    CHECK(nodeNRadiated(truth, mc, p.ev.mcDaughters, 2)[j] == (radiate ? 1 : 0));
+    CHECK(nodeNRadiated(truth, mc, p.ev.mcDaughters, 3)[j] == 0);
+    const double e = radiate ? 0.05 : 0.0;
+    CHECK_THAT(nodeRadiatedEnergy(truth, mc, p.ev.mcDaughters, 2)[j], WithinAbs(e, 1e-5));
+    CHECK_THAT(candidateRadiatedEnergy(truth, mc, p.ev.mcDaughters)[j], WithinAbs(e, 1e-5));
+  }
+}
+
+TEST_CASE("Photons of a pi0 node are not counted as radiated", "[input][radiation]") {
+  const auto p = makePi0Event(SyntheticEvent::Clusters::WithPosition);
+  const CandidateBuilder b(kBuPi0, {{521, {4.9, 5.7}}, {421, {1.80, 1.93}}, {111, {0.10, 0.17}}});
+  const auto cands = b(p.ev.recos, p.pid);
+  const auto truth = TruthMatcher(b)(cands, p.recoMC, p.ev.mc, p.ev.mcParents, p.ev.mcDaughters);
+  const int j = signalIndex(truth);
+  REQUIRE(j >= 0);
+  CHECK(nodeNRadiated(truth, p.ev.mc, p.ev.mcDaughters, 4)[j] == 0);
+  CHECK(candidateRadiatedEnergy(truth, p.ev.mc, p.ev.mcDaughters)[j] == 0.f);
+}  
+

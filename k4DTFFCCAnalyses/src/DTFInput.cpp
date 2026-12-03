@@ -355,6 +355,56 @@ Vec_f nodeMass(const Candidates& c, const Vec_rp& recos, const CandidateBuilder&
   return out;
 }
 
+Vec_tsList pvTracksWithoutCandidate(const Candidates& c, const Vec_ts& tsPerReco, const Vec_ts& pvTracks) {
+  Vec_tsList out;
+  out.reserve(c.leaves.size());
+  for (const auto& cand : c.leaves) {
+    Vec_ts keep;
+    keep.reserve(pvTracks.size());
+    for (const auto& pv : pvTracks) {
+      const bool own = std::any_of(cand.begin(), cand.end(), [&](int idx) {
+        return idx >= 0 && static_cast<std::size_t>(idx) < tsPerReco.size() && hasTrackState(tsPerReco[idx]) &&
+               sameTrack(tsPerReco[idx], pv);
+      });
+      if (!own) keep.push_back(pv);
+    }
+    out.push_back(std::move(keep));
+  }
+  return out;
+}
+
+edm4hep::VertexData beamSpotVertex(double sx, double sy, double sz, double x, double y, double z) {
+  edm4hep::VertexData v{};
+  v.position = {static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)};
+  // um -> mm; lower triangle (xx, yx, yy, zx, zy, zz)
+  v.covMatrix[0] = static_cast<float>(sx * sx * 1e-6);
+  v.covMatrix[2] = static_cast<float>(sy * sy * 1e-6);
+  v.covMatrix[5] = static_cast<float>(sz * sz * 1e-6);
+  return v;
+}
+
+Vec_i nTracks(const Vec_tsList& tracks) {
+  Vec_i out;
+  out.reserve(tracks.size());
+  for (const auto& t : tracks) out.push_back(static_cast<int>(t.size()));
+  return out;
+}
+
+Vec_ts truthPrimaryTracks(const Vec_ts& tsPerReco, const Vec_i& recoMC, const Vec_mc& mc, double tolerance) {
+  const double pv[3] = {truePrimaryVertex(mc, 0), truePrimaryVertex(mc, 1), truePrimaryVertex(mc, 2)};
+  Vec_ts out;
+  for (std::size_t i = 0; i < tsPerReco.size() && i < recoMC.size(); ++i) {
+    const int m = recoMC[i];
+    if (!hasTrackState(tsPerReco[i]) || m < 0 || static_cast<std::size_t>(m) >= mc.size()) continue;
+    const auto& v = mc[m].vertex;
+    const double d = std::sqrt((v.x - pv[0]) * (v.x - pv[0]) + (v.y - pv[1]) * (v.y - pv[1]) +
+                               (v.z - pv[2]) * (v.z - pv[2]));
+    if (d < tolerance) out.push_back(tsPerReco[i]);
+  }
+  return out;
+}
+
+  
 Vec_i nLeavesInPV(const Candidates& c, const Vec_ts& tsPerReco, const Vec_ts& pvTracks) {
   Vec_i out;
   out.reserve(c.leaves.size());
@@ -527,6 +577,54 @@ Vec_ts leafTrueTrackState(const TruthMatch& t, const Vec_mc& mc, const Candidate
   return out;
 }
 
+namespace {
+
+/// (number, energy) of the photon daughters of node `node`'s MC particle
+/// that are not nodes of candidate j.
+std::pair<int, double> radiated(const TruthMatch& t, std::size_t j, const Vec_mc& mc, const Vec_i& mcDaughters,
+                                int node) {
+  const auto& nodes = t.nodeMC[j];
+  const int m = nodes.at(node);
+  if (m < 0 || static_cast<std::size_t>(m) >= mc.size()) return {0, 0.0};
+  int n = 0;
+  double e = 0;
+  forEachRelated(mcDaughters, mc[m].daughters_begin, mc[m].daughters_end, [&](int d) {
+    if (d < 0 || static_cast<std::size_t>(d) >= mc.size() || mc[d].PDG != 22) return;
+    if (std::find(nodes.begin(), nodes.end(), d) != nodes.end()) return;
+    const auto& p = mc[d].momentum;
+    ++n;
+    e += std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
+  });
+  return {n, e};
+}
+
+}  // namespace
+
+Vec_i nodeNRadiated(const TruthMatch& t, const Vec_mc& mc, const Vec_i& mcDaughters, int node) {
+  Vec_i out;
+  for (std::size_t j = 0; j < t.nodeMC.size(); ++j) out.push_back(radiated(t, j, mc, mcDaughters, node).first);
+  return out;
+}
+
+Vec_f nodeRadiatedEnergy(const TruthMatch& t, const Vec_mc& mc, const Vec_i& mcDaughters, int node) {
+  Vec_f out;
+  for (std::size_t j = 0; j < t.nodeMC.size(); ++j)
+    out.push_back(static_cast<float>(radiated(t, j, mc, mcDaughters, node).second));
+  return out;
+}
+
+Vec_f candidateRadiatedEnergy(const TruthMatch& t, const Vec_mc& mc, const Vec_i& mcDaughters) {
+  Vec_f out;
+  for (std::size_t j = 0; j < t.nodeMC.size(); ++j) {
+    double e = 0;
+    for (std::size_t n = 0; n < t.nodeMC[j].size(); ++n)
+      e += radiated(t, j, mc, mcDaughters, static_cast<int>(n)).second;
+    out.push_back(static_cast<float>(e));
+  }
+  return out;
+}
+
+  
 double truePrimaryVertex(const Vec_mc& mc, int coord) {
   for (const auto& p : mc)
     if (p.PDG == 23) return coordOf(p.vertex, coord);

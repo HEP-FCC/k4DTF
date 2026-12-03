@@ -138,12 +138,20 @@ k4DTF::DecayNodeInput DTFRunner::treeInput(const Candidates& c, std::size_t j, c
 
 RVecFit DTFRunner::run(const Candidates& c, const Vec_rp& recos, const Vec_ts& tsPerReco,
                        const Vec_cl& clusterPerReco, float Bz,
-                       const std::optional<k4DTF::InteractionPointInput>& pv) const {
+                       const std::optional<k4DTF::InteractionPointInput>& pv,
+                       const Vec_vtx* pvPerCandidate) const {
   RVecFit out;
   out.reserve(c.leaves.size());
   for (std::size_t j = 0; j < c.leaves.size(); ++j) {
     try {
-      out.push_back(m_fitter.fit(treeInput(c, j, recos, tsPerReco, Bz, clusterPerReco), m_pv ? pv : std::nullopt));
+      std::optional<k4DTF::InteractionPointInput> ip;
+      if (m_pv) {
+        if (pvPerCandidate)
+          ip = makeInteractionPoint(DTFVertex::fromEDM4hep(pvPerCandidate->at(j)));
+        else
+          ip = pv;
+      }
+      out.push_back(m_fitter.fit(treeInput(c, j, recos, tsPerReco, Bz, clusterPerReco), ip));      
     } catch (const std::exception&) {
       k4DTF::FitResult failed;
       failed.status = k4DTF::ErrCode::badsetup;
@@ -153,6 +161,16 @@ RVecFit DTFRunner::run(const Candidates& c, const Vec_rp& recos, const Vec_ts& t
   return out;
 }
 
+RVecFit DTFRunner::operator()(const Candidates& c, const Vec_rp& recos, const Vec_ts& tsPerReco, float Bz,
+                              const Vec_vtx& pvPerCandidate) const {
+  return run(c, recos, tsPerReco, {}, Bz, std::nullopt, &pvPerCandidate);
+}
+
+RVecFit DTFRunner::operator()(const Candidates& c, const Vec_rp& recos, const Vec_ts& tsPerReco,
+                              const Vec_cl& clusterPerReco, float Bz, const Vec_vtx& pvPerCandidate) const {
+  return run(c, recos, tsPerReco, clusterPerReco, Bz, std::nullopt, &pvPerCandidate);
+}
+  
 RVecFit DTFRunner::operator()(const Candidates& c, const Vec_rp& recos, const Vec_ts& tsPerReco, float Bz,
                               const edm4hep::VertexData& pv) const {
   return run(c, recos, tsPerReco, {}, Bz, makeInteractionPoint(DTFVertex::fromEDM4hep(pv)));

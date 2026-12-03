@@ -32,6 +32,13 @@
 #pragma link C++ function k4DTF::leafClusters;
 #pragma link C++ function k4DTF::nodeMass;
 #pragma link C++ function k4DTF::nLeavesInPV;
+#pragma link C++ function k4DTF::pvTracksWithoutCandidate;
+#pragma link C++ function k4DTF::beamSpotVertex;
+#pragma link C++ function k4DTF::nTracks;
+#pragma link C++ function k4DTF::truthPrimaryTracks;
+#pragma link C++ function k4DTF::nodeNRadiated;
+#pragma link C++ function k4DTF::nodeRadiatedEnergy;
+#pragma link C++ function k4DTF::candidateRadiatedEnergy;
 #pragma link C++ function k4DTF::nodeMCParticle;
 #pragma link C++ function k4DTF::nodeTrueProductionVertex;
 #pragma link C++ function k4DTF::nodeTrueDecayVertex;
