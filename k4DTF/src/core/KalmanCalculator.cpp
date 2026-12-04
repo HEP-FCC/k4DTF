@@ -58,7 +58,9 @@ void KalmanCalculator::updatePar(const Eigen::VectorXd& prediction, FitParams& f
 }
 
 void KalmanCalculator::updateCov(FitParams& fitparams) {
-  // Joseph form, C' = (1 - K H) C (1 - K H)^T + K V K^T. Algebraically equal
+  // The computation performed here will essentially determine how fast DTF runs.
+  // In the original paper, different formulas are discussed. The
+  // Joseph form, C' = (1 - K H) C (1 - K H)^T + K V K^T is algebraically equal
   // to C - K R K^T, but stays positive semi-definite in floating point: the
   // priors (e.g. 1 m on flight lengths) and the measurements (1e-7 /mm on
   // omega) differ by many orders of magnitude, and the short form loses
@@ -66,6 +68,16 @@ void KalmanCalculator::updateCov(FitParams& fitparams) {
   const Eigen::MatrixXd A =
       Eigen::MatrixXd::Identity(m_nparameters, m_nparameters) - m_matrixK * m_H;
   Eigen::MatrixXd C = A * fitparams.cov() * A.transpose() + m_matrixK * m_V * m_matrixK.transpose();
+
+  // In the paper the following equation (18) was proposed. We find that it is
+  // indeed less stable (more iterations, more failed fits):
+  // Eigen::MatrixXd C = fitparams.cov() - m_matrixK *
+  // (2 * m_H * fitparams.cov() - m_matrixR * m_matrixK.transpose());
+  // Nathan's AI came up with this: it is a bit more stable, but still converges slower
+  //const Eigen::MatrixXd B = fitparams.cov() - m_matrixK * m_matrixCGT.transpose();   // (1 - KH) C
+  //Eigen::MatrixXd C = B - (B * m_H.transpose()) * m_matrixK.transpose()               // ... (1 - KH)^T
+  //                  + m_matrixK * m_V * m_matrixK.transpose();
+  // So for now we stick fo the Joseph form since it is more stable.: Speeding up the algorithm will be left for someone else.
   fitparams.cov() = 0.5 * (C + C.transpose());
 }
 
